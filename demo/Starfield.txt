@@ -1,0 +1,12 @@
+Project name
+Colette
+
+Short description
+Three BAND agents built Exposure, a service that helps teams decide which software to patch each day. The agents worked from one assignment, checked each release independently and delivered four standalone versions.
+
+Project description
+Colette is a reusable software factory built in BAND Desktop. AthenaX coordinates each release, ForgeX writes and commits the service, and IrisX tests it independently. Each agent runs Codex in a private Docker Sandbox. The reviewers fetch the exact commit announced in BAND. A local Kaneo board shows progress without sending instructions back to the agents.
+
+For the Dark Factory challenge, the team built Exposure in four stages. It tracks deployed software, identifies which advisories apply and schedules upgrades within a daily maintenance budget. It can reconstruct what operators knew on a past date, even when scans arrive late.
+
+In the final stage, 26 of 50 simultaneous history requests missed the one-second deadline. AthenaX held the release. After two revisions, IrisX checked 2,250 summaries. All matched, and the slowest took 141.89 ms on two virtual CPUs with 3 GiB of memory. Each version passed its published stage checks in isolation. The final version passed all 32 published checks.
