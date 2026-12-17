@@ -1,0 +1,15 @@
+{
+  "workspace": "/d/Colette/result",
+  "sessions": 3,
+  "models": {
+    "gpt-6.3-astra": {
+      "input": 4364233,
+      "cache_write": 0,
+      "cache_read": 169378404,
+      "output": 542518,
+      "first": "2026-12-17T10:20:29.855Z",
+      "last": "2026-12-17T13:28:58.940Z",
+      "sessions": 3
+    }
+  }
+}
