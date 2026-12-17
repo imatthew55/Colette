@@ -4,8 +4,101 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 )
+
+func TestBranchingChain(test *testing.T) {
+	client := setup(test)
+	var inventory []string
+	for index := 0; index < 9; index++ {
+		name := fmt.Sprintf("p%d", index)
+		client.require(name, "1", "")
+		inventory = append(inventory, fmt.Sprintf(`{"ecosystem":"heron","package":%q,"version":"1"}`, name))
+		if index < 8 {
+			for number := 2; number <= 7; number++ {
+				client.require(name, fmt.Sprint(number), edge(fmt.Sprintf("p%d", index+1), `"2"`, "null"))
+			}
+		}
+	}
+	client.check("/deployments/one/scans", "inventory", "scan", `{"day":0,"packages":[`+strings.Join(inventory, ",")+`]}`, 200, "")
+	client.check("/advisories", "publisher", "adv", `{"advisory_id":"A","package":"p0","ecosystem":"heron","severity":91,"likelihood":400,"ranges":[{"introduced":null,"fixed":"2"}],"day":0}`, 201, "")
+	client.check("/plans", "operator", "blocked", `{"day":0,"slots":9}`, 201, `{"plan":{"day":0,"slots":9,"upgrades":[]}}`)
+	client.require("p8", "2", "")
+	client.check("/plans", "operator", "short", `{"day":1,"slots":8}`, 201, `{"plan":{"day":1,"slots":8,"upgrades":[]}}`)
+	result := client.check("/plans", "operator", "fits", `{"day":7,"slots":9}`, 201, "")
+	var response struct{ Plan struct{ Upgrades []upgrade } }
+	if json.Unmarshal([]byte(result), &response) != nil || len(response.Plan.Upgrades) != 9 {
+		test.Fatal(result)
+	}
+	for index, change := range response.Plan.Upgrades {
+		if change.Package != fmt.Sprintf("p%d", index) || change.Version != "2" {
+			test.Fatal(change)
+		}
+	}
+}
+
+func TestHelperDistinctions(test *testing.T) {
+	client := setup(test)
+	client.require("app", "1", "")
+	client.require("app", "2", edge("lib", `"2"`, "null"))
+	client.require("lib", "1", "")
+	client.require("lib", "2", "")
+	client.require("lib", "3", "")
+	client.require("guard", "1", edge("lib", `"3"`, "null"))
+	client.check("/advisories", "publisher", "adv", `{"advisory_id":"A","package":"app","ecosystem":"heron","severity":91,"likelihood":400,"ranges":[{"introduced":null,"fixed":"2"}],"day":0}`, 201, "")
+	client.check("/deployments/one/scans", "inventory", "one", `{"day":0,"packages":[{"ecosystem":"heron","package":"app","version":"1"}]}`, 200, "")
+	client.check("/deployments/two/scans", "inventory", "two", `{"day":0,"packages":[{"ecosystem":"heron","package":"app","version":"1.0"},{"ecosystem":"heron","package":"lib","version":"1"},{"ecosystem":"heron","package":"guard","version":"1"}]}`, 200, "")
+	client.check("/plans", "operator", "fits", `{"day":0,"slots":2}`, 201, `{"plan":{"day":0,"slots":2,"upgrades":[{"deployment_id":"two","ecosystem":"heron","package":"app","version":"2"},{"deployment_id":"two","ecosystem":"heron","package":"lib","version":"3"}]}}`)
+}
+
+func TestSharedChainBudget(test *testing.T) {
+	seedBody, _ := decode([]byte(seed))
+	fleet, _ := reset(seedBody)
+	fleet.ordered = nil
+	for position := 0; position < 300; position++ {
+		id := fmt.Sprintf("d%03d", position)
+		dep := &deployment{inventory: inventory{ID: id, Criticality: 5, Windows: []int{0, 1}}, running: map[packageID]version{}, open: map[string]exposure{}, lives: map[string]*lifecycle{}}
+		fleet.ordered = append(fleet.ordered, id)
+		fleet.deps[id] = dep
+	}
+	for index := 0; index < 30; index++ {
+		pkg := packageID{"wren", fmt.Sprintf("p%02d", index)}
+		fleet.releases[pkg] = map[version]string{}
+		fleet.requirements[pkg] = map[version][]requirement{}
+		for number := 0; number < 30; number++ {
+			key := version(fmt.Sprintf("%02d", number))
+			fleet.releases[pkg][key] = fmt.Sprintf("1.0.%d", number)
+			if index < 29 {
+				span := interval{"", "29"}
+				if number == 29 {
+					span = interval{"29", "\xff"}
+				}
+				child := packageID{"wren", fmt.Sprintf("p%02d", index+1)}
+				fleet.requirements[pkg][key] = []requirement{{child, span}}
+			}
+		}
+		adv := &advisory{ID: pkg.Package, packageID: pkg, Severity: 100, spans: []interval{{"", "29"}}}
+		fleet.byPackage[pkg] = []*advisory{adv}
+		for position, id := range fleet.ordered {
+			dep := fleet.deps[id]
+			start := 0
+			if index == 0 {
+				start = position % 29
+			} else if index == 1 {
+				start = position / 29
+			}
+			dep.running[pkg] = version(fmt.Sprintf("%02d", start))
+			dep.refresh(adv, "0")
+		}
+	}
+	if got := fleet.plan("0", 29); len(got) != 0 {
+		test.Fatal("partial dependency chain", len(got))
+	}
+	if got := fleet.plan("1", 30); len(got) != 9000 {
+		test.Fatal("shared chain upgrades", len(got))
+	}
+}
 
 func TestSimultaneousClients(test *testing.T) {
 	client := setup(test)

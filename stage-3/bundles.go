@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"slices"
 	"sort"
 )
@@ -15,6 +16,7 @@ type schedule struct {
 	books    map[packageID]*catalog
 	paid     map[target]bool
 	parents  map[packageID][]packageID
+	bounds   map[packageID][]version
 	slots    int
 	upgrades []upgrade
 }
@@ -56,14 +58,14 @@ func (span interval) contains(ver version) bool {
 	return ver >= span.start && ver < span.end
 }
 
-func (search *bundle) add(choice target, remaining int) bool {
+func (search *bundle) add(choice target, remaining int, pending []requirement) bool {
 	remaining -= search.cost(choice)
 	if remaining < 0 || search.fleet.yanked[choice.pkg][choice.ver] {
 		return false
 	}
 	search.selected[choice.pkg] = choice.ver
 	search.trial = append(search.trial, choice)
-	if len(search.parents[choice.pkg]) == 0 && len(search.fleet.requirements[choice.pkg][choice.ver]) == 0 && len(search.trial) == 1 || search.complete(remaining) {
+	if search.complete(choice, remaining, pending) {
 		return true
 	}
 	delete(search.selected, choice.pkg)
@@ -71,48 +73,52 @@ func (search *bundle) add(choice target, remaining int) bool {
 	return false
 }
 
-func (search *bundle) complete(remaining int) bool {
-	var forced []packageID
-	bounds := map[packageID]interval{}
-	force := func(needed packageID, constraint interval) {
-		span, seen := bounds[needed]
-		if !seen {
-			forced = append(forced, needed)
-			span.end = "\xff"
+func (search *bundle) complete(choice target, remaining int, pending []requirement) bool {
+	var local [4]requirement
+	forced := local[:0]
+	for _, req := range pending {
+		if req.pkg != choice.pkg {
+			forced = append(forced, req)
 		}
-		span.start = max(span.start, constraint.start)
-		span.end = min(span.end, constraint.end)
-		bounds[needed] = span
 	}
-	for _, choice := range search.trial {
-		for _, req := range search.fleet.requirements[choice.pkg][choice.ver] {
-			child, moved := search.selected[req.pkg]
-			if !moved {
-				child = search.dep.running[req.pkg]
+	force := func(needed packageID, constraint interval) {
+		for index := range forced {
+			if forced[index].pkg == needed {
+				span := &forced[index].span
+				span.start = max(span.start, constraint.start)
+				span.end = min(span.end, constraint.end)
+				return
 			}
-			if child == "" {
-				return false
-			}
-			if req.span.contains(child) {
-				continue
-			}
-			if moved {
-				return false
-			}
-			force(req.pkg, req.span)
 		}
-		for _, parent := range search.parents[choice.pkg] {
-			ver, changed := search.selected[parent]
-			if !changed {
-				ver = search.dep.running[parent]
-			}
-			for _, req := range search.fleet.requirements[parent][ver] {
-				if req.pkg == choice.pkg && !req.span.contains(choice.ver) {
-					if changed {
-						return false
-					}
-					force(parent, interval{end: "\xff"})
+		forced = append(forced, requirement{needed, constraint})
+	}
+	for _, req := range search.fleet.requirements[choice.pkg][choice.ver] {
+		child, moved := search.selected[req.pkg]
+		if !moved {
+			child = search.dep.running[req.pkg]
+		}
+		if child == "" {
+			return false
+		}
+		if req.span.contains(child) {
+			continue
+		}
+		if moved {
+			return false
+		}
+		force(req.pkg, req.span)
+	}
+	for _, parent := range search.parents[choice.pkg] {
+		ver, changed := search.selected[parent]
+		if !changed {
+			ver = search.dep.running[parent]
+		}
+		for _, req := range search.fleet.requirements[parent][ver] {
+			if req.pkg == choice.pkg && !req.span.contains(choice.ver) {
+				if changed {
+					return false
 				}
+				force(parent, interval{end: "\xff"})
 			}
 		}
 	}
@@ -122,11 +128,19 @@ func (search *bundle) complete(remaining int) bool {
 	var next packageID
 	var options []version
 	minimum := 0
-	for _, needed := range forced {
+	for _, req := range forced {
+		needed := req.pkg
 		var viable []version
 		cheapest := 1
-		for _, ver := range search.newer(search.dep, needed, bounds[needed]) {
-			if search.fleet.yanked[needed][ver] || !search.compatible(needed, ver) {
+		versions := search.newer(search.dep, needed, req.span)
+		book := search.books[needed]
+		for index := 0; index < len(versions); index++ {
+			ver := versions[index]
+			if !search.compatible(needed, ver) {
+				index += book.sameRequirements[book.indices[ver]] - 1
+				continue
+			}
+			if search.fleet.yanked[needed][ver] {
 				continue
 			}
 			price := search.cost(target{needed, ver})
@@ -144,14 +158,29 @@ func (search *bundle) complete(remaining int) bool {
 		}
 	}
 	for price := 0; price <= min(1, remaining); price++ {
+		var failed version
 		for _, ver := range options {
 			choice := target{next, ver}
-			if search.cost(choice) == price && search.add(choice, remaining) {
+			if search.cost(choice) != price || failed != "" && search.interchangeable(next, failed, ver) {
+				continue
+			}
+			if search.add(choice, remaining, forced) {
 				return true
 			}
+			failed = ver
 		}
 	}
 	return false
+}
+
+func (plan *schedule) interchangeable(pkg packageID, lower, upper version) bool {
+	requirements := plan.fleet.requirements[pkg]
+	if !slices.Equal(requirements[lower], requirements[upper]) {
+		return false
+	}
+	bounds := plan.bounds[pkg]
+	first := sort.Search(len(bounds), func(index int) bool { return bounds[index] > lower })
+	return first == len(bounds) || bounds[first] > upper
 }
 
 func (search *bundle) compatible(pkg packageID, ver version) bool {
@@ -167,7 +196,7 @@ func (search *bundle) compatible(pkg packageID, ver version) bool {
 }
 
 func (search *bundle) closeExposure(choice target) bool {
-	if search.add(choice, search.slots) {
+	if search.add(choice, search.slots, nil) {
 		return true
 	}
 	if choice.pkg.Ecosystem != "plain" || search.slots == 0 {
@@ -179,7 +208,7 @@ func (search *bundle) closeExposure(choice target) bool {
 		}
 		for _, adv := range search.fleet.byPackage[choice.pkg] {
 			if _, open := search.dep.open[adv.ID]; open && !adv.affects(ver) {
-				if search.add(target{choice.pkg, ver}, search.slots) {
+				if search.add(target{choice.pkg, ver}, search.slots, nil) {
 					return true
 				}
 				break
@@ -190,17 +219,22 @@ func (search *bundle) closeExposure(choice target) bool {
 }
 
 func (fleet *state) bundles(candidates []group, books map[packageID]*catalog, slots int) []upgrade {
-	plan := &schedule{fleet: fleet, books: books, paid: map[target]bool{}, parents: map[packageID][]packageID{}, slots: slots, upgrades: []upgrade{}}
+	plan := &schedule{
+		fleet: fleet, books: books, paid: map[target]bool{}, slots: slots, upgrades: []upgrade{},
+		parents: map[packageID][]packageID{}, bounds: map[packageID][]version{},
+	}
 	for pkg, versions := range fleet.requirements {
 		for _, requirements := range versions {
 			for _, req := range requirements {
+				plan.bounds[req.pkg] = append(plan.bounds[req.pkg], req.span.start, req.span.end)
 				if !slices.Contains(plan.parents[req.pkg], pkg) {
 					plan.parents[req.pkg] = append(plan.parents[req.pkg], pkg)
 				}
 			}
 		}
 	}
-	for _, parents := range plan.parents {
+	for pkg, parents := range plan.parents {
+		slices.Sort(plan.bounds[pkg])
 		sort.Slice(parents, func(left, right int) bool { return parents[left].less(parents[right]) })
 	}
 	searches := make([]*bundle, len(fleet.ordered))
@@ -212,6 +246,7 @@ func (fleet *state) bundles(candidates []group, books map[packageID]*catalog, sl
 				continue
 			}
 			used := books[choice.pkg].used
+			var failed *bundle
 			for _, position := range candidate.deployments {
 				if used[position] {
 					continue
@@ -221,9 +256,14 @@ func (fleet *state) bundles(candidates []group, books map[packageID]*catalog, sl
 					search = &bundle{schedule: plan, dep: fleet.deps[fleet.ordered[position]], selected: map[packageID]version{}}
 					searches[position] = search
 				}
-				if !search.closeExposure(choice) {
+				if failed != nil && maps.Equal(failed.selected, search.selected) && maps.Equal(failed.dep.running, search.dep.running) {
 					continue
 				}
+				if !search.closeExposure(choice) {
+					failed = search
+					continue
+				}
+				failed = nil
 				for _, added := range search.trial {
 					books[added.pkg].used[position] = true
 					plan.slots -= plan.cost(added)

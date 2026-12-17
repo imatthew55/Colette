@@ -30,12 +30,13 @@ type impact struct {
 type delta struct{ risk, kept int }
 
 type catalog struct {
-	versions []version
-	indices  map[version]int
-	affected []impact
-	groups   []group
-	changes  []delta
-	used     []bool
+	versions         []version
+	sameRequirements []int
+	indices          map[version]int
+	affected         []impact
+	groups           []group
+	changes          []delta
+	used             []bool
 }
 
 func (fleet *state) catalog(pkg packageID) *catalog {
@@ -48,6 +49,15 @@ func (fleet *state) catalog(pkg packageID) *catalog {
 	for index, ver := range book.versions {
 		book.indices[ver] = index
 		book.groups = append(book.groups, group{pkg: pkg, target: ver})
+	}
+	if requirements := fleet.requirements[pkg]; len(requirements) > 0 {
+		book.sameRequirements = make([]int, len(book.versions))
+		for index := len(book.versions) - 1; index >= 0; index-- {
+			book.sameRequirements[index] = 1
+			if index+1 < len(book.versions) && slices.Equal(requirements[book.versions[index]], requirements[book.versions[index+1]]) {
+				book.sameRequirements[index] += book.sameRequirements[index+1]
+			}
+		}
 	}
 	lowerBound := func(bound version) int {
 		return sort.Search(len(book.versions), func(index int) bool { return !book.versions[index].less(bound) })
