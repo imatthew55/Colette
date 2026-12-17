@@ -62,16 +62,19 @@ type deadlineKey struct {
 	severity int
 }
 
-func (adv *advisory) transition(date day, severity int) *transition {
-	delay := int64(180)
+func fixDelay(severity int) int64 {
 	switch {
 	case severity >= 90:
-		delay = 7
+		return 7
 	case severity >= 70:
-		delay = 30
+		return 30
 	case severity >= 40:
-		delay = 90
+		return 90
 	}
+	return 180
+}
+
+func (adv *advisory) transition(date day, severity int) *transition {
 	key := deadlineKey{date, severity}
 	if stamp := adv.transitions[key]; stamp != nil {
 		return stamp
@@ -79,7 +82,7 @@ func (adv *advisory) transition(date day, severity int) *transition {
 	if adv.transitions == nil {
 		adv.transitions = make(map[deadlineKey]*transition)
 	}
-	stamp := &transition{date, date.add(delay), severity}
+	stamp := &transition{date, date.add(fixDelay(severity)), severity}
 	adv.transitions[key] = stamp
 	return stamp
 }
@@ -181,6 +184,7 @@ type state struct {
 	planned         map[day]bool
 	retries         map[retryKey]receipt
 	summaries       map[readTime]response
+	coverageBatch   map[coverageStep]int
 }
 
 func newState() *state {
@@ -254,6 +258,7 @@ func (fleet *state) scan(dep *deployment, cmd *command) response {
 		packages = append(packages, installed{fleet.record(pkg), cmd.spelling[pkg], ver})
 	}
 	sort.Slice(packages, func(left, right int) bool { return packages[left].packageID.less(packages[right].packageID) })
+	clear(fleet.coverageBatch)
 	known := cmd.date
 	late := cmd.date.before(fleet.today)
 	if late {
@@ -382,7 +387,7 @@ func (fleet *state) mutate(cmd *command, caller string) response {
 			return failure(409, "already_exists")
 		}
 		fleet.advisories[cmd.id] = cmd.advisory
-		cmd.advisory.recordEdit(moment{cmd.date, len(fleet.retries)})
+		fleet.recordEdit(cmd.advisory, cmd.date)
 		fleet.byPackage[cmd.pkg] = append(fleet.byPackage[cmd.pkg], cmd.advisory)
 		for _, dep := range fleet.deps {
 			dep.refresh(cmd.advisory, cmd.date)
@@ -414,7 +419,7 @@ func (fleet *state) mutate(cmd *command, caller string) response {
 				adv.Severity = cmd.severity
 			}
 		}
-		adv.recordEdit(moment{cmd.date, len(fleet.retries)})
+		fleet.recordEdit(adv, cmd.date)
 		for _, dep := range fleet.deps {
 			dep.refresh(adv, cmd.date)
 		}
@@ -455,28 +460,47 @@ func (fleet *state) totals(view readTime) response {
 	if cached, ok := fleet.summaries[view]; ok {
 		return cached
 	}
+	groups := fleet.summaryGroups(view)
 	var count, overdue, exploited, risk int
 	for _, dep := range fleet.deps {
 		criticality := dep.at(view).Criticality
 		timeline := dep.timeline(view)
-		for _, life := range dep.ordered {
+		for _, group := range groups {
+			life := dep.lives[group.representative]
+			if life == nil {
+				continue
+			}
 			opened := timeline.exposure(life)
 			if opened == nil {
 				continue
 			}
-			count++
+			count += group.count
+			exploited += group.exploited
+			weight := group.weight * criticality
+			if opened.deadline.before(view.date) {
+				overdue += group.count
+				weight *= 5
+			}
+			risk += weight
+		}
+		for id := range dep.acceptances {
+			if dep.acceptedUntil(id, view.date) == "" {
+				continue
+			}
+			life := dep.lives[id]
+			opened := timeline.exposure(life)
+			if opened == nil {
+				continue
+			}
 			weight := opened.severity * criticality
-			if dep.acceptances != nil && dep.acceptedUntil(life.adv.ID, view.date) != "" {
-				weight = 0
-			} else if opened.deadline.before(view.date) {
-				overdue++
+			if opened.deadline.before(view.date) {
+				overdue--
 				weight *= 5
 			}
 			if life.adv.exploitedAt(view) {
-				exploited++
 				weight *= 10
 			}
-			risk += weight
+			risk -= weight
 		}
 	}
 	if len(fleet.summaries) >= 256 {

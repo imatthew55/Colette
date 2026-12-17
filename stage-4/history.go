@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -40,18 +41,79 @@ type advisoryEdit struct {
 	moment
 	spans    []interval
 	severity int
+	coverage int
 }
 
-func (adv *advisory) recordEdit(when moment) {
-	adv.edits = append(adv.edits, advisoryEdit{when, adv.spans, adv.Severity})
+type coverageStep struct {
+	pkg      packageID
+	previous int
+	date     day
+	spans    [10]interval
 }
 
-func (adv *advisory) severityAt(date day) int {
-	if adv.amended == "" || !date.before(adv.amended) {
-		return adv.Severity
+func (fleet *state) recordEdit(adv *advisory, date day) {
+	sequence := len(fleet.retries)
+	var previous advisoryEdit
+	if len(adv.edits) != 0 {
+		previous = adv.edits[len(adv.edits)-1]
 	}
-	end := sort.Search(len(adv.edits), func(index int) bool { return date.before(adv.edits[index].date) })
-	return adv.edits[end-1].severity
+	coverage := previous.coverage
+	if !slices.Equal(previous.spans, adv.spans) {
+		step := coverageStep{pkg: adv.packageID, previous: coverage, date: date}
+		copy(step.spans[:], adv.spans)
+		if fleet.coverageBatch == nil {
+			fleet.coverageBatch = make(map[coverageStep]int)
+		}
+		if fleet.coverageBatch[step] == 0 {
+			fleet.coverageBatch[step] = sequence + 1
+		}
+		coverage = fleet.coverageBatch[step]
+	}
+	adv.edits = append(adv.edits, advisoryEdit{moment{date, sequence}, adv.spans, adv.Severity, coverage})
+}
+
+type summaryGroup struct {
+	representative           string
+	count, exploited, weight int
+}
+
+func (fleet *state) summaryGroups(view readTime) []summaryGroup {
+	type key struct {
+		coverage int
+		delay    int64
+	}
+	indices := make(map[key]int)
+	var groups []summaryGroup
+	for _, adv := range fleet.advisories {
+		if view.date.before(adv.Published) || adv.withdrawn != "" && !view.date.before(adv.withdrawn) {
+			continue
+		}
+		edit := adv.editAt(view.date)
+		weight := edit.severity
+		class := key{edit.coverage, fixDelay(weight)}
+		index, ok := indices[class]
+		if !ok {
+			index = len(groups)
+			indices[class] = index
+			groups = append(groups, summaryGroup{representative: adv.ID})
+		}
+		group := &groups[index]
+		group.count++
+		if adv.exploitedAt(view) {
+			group.exploited++
+			weight *= 10
+		}
+		group.weight += weight
+	}
+	return groups
+}
+
+func (adv *advisory) editAt(date day) *advisoryEdit {
+	end := len(adv.edits)
+	if date.before(adv.edits[end-1].date) {
+		end = sort.Search(end, func(index int) bool { return date.before(adv.edits[index].date) })
+	}
+	return &adv.edits[end-1]
 }
 
 func (dep *deployment) scanEnd(date day) int {
@@ -229,7 +291,7 @@ func (view timeline) exposure(life *lifecycle) *transition {
 		opened = life.opened(view.date)
 	}
 	if opened != nil {
-		severity := life.adv.severityAt(view.date)
+		severity := life.adv.editAt(view.date).severity
 		if opened.severity != severity {
 			return life.adv.transition(opened.date, severity)
 		}
