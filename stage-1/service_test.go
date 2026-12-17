@@ -230,3 +230,50 @@ func TestBoundaryDaysAndRefusals(test *testing.T) {
 	client.check("/exposures", "replacement", "", "", 200, payload)
 	client.check("/advisories/adv0", "operator", "", "", 200, `{"advisory":{"advisory_id":"adv0","package":"lib","ranges":`+affected+`,"severity":0,"likelihood":1000,"published_day":0,"exploited_day":null}}`)
 }
+
+func TestMissingPathReceipt(test *testing.T) {
+	client := setup(test)
+	const flag = "/advisories/A/exploited"
+	const today = `{"day":0}`
+	client.check(flag, "publisher", "", "{", 404, "not_found")
+	client.check(flag, "publisher", "K", today, 404, "not_found")
+	client.check(flag, "publisher", "K", `{"day":1}`, 404, "not_found")
+	publication := client.publish("A", "lib", affected, 90, 0)
+	client.check("/advisories/B/exploited", "publisher", "A", today, 404, "not_found")
+	if client.publish("A", "lib", affected, 90, 0) != publication {
+		test.Fatal("missing path displaced an earlier receipt")
+	}
+	checkRetry := func() {
+		test.Helper()
+		client.check(flag, "publisher", "K", today, 404, "not_found")
+		client.check(flag, "publisher", "K", `{"day":1}`, 409, "idempotency_key_reuse")
+		client.check("/advisories/A", "operator", "", "", 200, publication)
+	}
+	checkRetry()
+	exported := client.check("/_test/export", "", "", "", 200, "")
+	client.check("/_test/reset", "", "", seed, 204, "")
+	client.check("/_test/import", "", "", exported, 204, "")
+	checkRetry()
+	store := client.api.store
+	must(store.file.Close())
+	client.api.store, client.api.fleet = load(store.path)
+	checkRetry()
+	client.check(flag, "publisher", "fresh", today, 200, "")
+	client.check("/deployments/absent/scans", "inventory", "K", scan, 404, "not_found")
+	client.check("/deployments/one/scans", "inventory", "K", scan, 409, "idempotency_key_reuse")
+}
+
+func TestRejectNoncanonicalExport(test *testing.T) {
+	client := setup(test)
+	snapshot := client.check("/_test/export", "", "", "", 200, "")
+	client.check("/releases", "publisher", "release", `{"day":6,"package":"lib","version":"1.0.0"}`, 201, "")
+	for _, suffix := range []string{`\n`, `\r`, `\r\n`} {
+		altered := strings.Replace(snapshot, `","format":`, suffix+`","format":`, 1)
+		if altered == snapshot {
+			test.Fatal("export fixture was not changed")
+		}
+		client.check("/_test/import", "", "", altered, 422, "validation_failed")
+		client.check("/summary", "operator", "", "", 200, `{"day":6,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
+	}
+	client.check("/_test/import", "", "", snapshot, 204, "")
+}

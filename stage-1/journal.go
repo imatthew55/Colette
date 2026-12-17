@@ -38,17 +38,23 @@ func validKey(key string) bool {
 	return key != "" && utf8.ValidString(key) && utf8.RuneCountInString(key) <= 200
 }
 
-func (fleet *state) execute(caller string, entry event, cmd *command) (response, []byte) {
+func (fleet *state) execute(caller string, entry event, cmd *command, pathExists bool) (response, []byte) {
 	line := entry.line()
 	key := retryKey{caller, entry.Key}
 	digest := sha256.Sum256(line)
 	if saved, exists := fleet.retries[key]; exists {
+		if !pathExists {
+			return notFound, nil
+		}
 		if saved.digest != digest {
 			return failure(409, "idempotency_key_reuse"), nil
 		}
 		return saved.result, nil
 	}
-	result := fleet.mutate(cmd)
+	result := notFound
+	if pathExists {
+		result = fleet.mutate(cmd)
+	}
 	if result.status == 200 || result.status == 201 {
 		fleet.today = cmd.date
 		fleet.summary = response{}
@@ -83,14 +89,14 @@ func replay(data []byte) (*state, bool) {
 			continue
 		}
 		route := resolve("POST", entry.Path)
-		if route.role == "" || !validKey(entry.Key) || !fleet.hasPath(route, route.role) {
+		if route.role == "" || !validKey(entry.Key) {
 			return nil, false
 		}
 		cmd, ok := validate(route.operation, route.id, entry.Body)
 		if !ok {
 			return nil, false
 		}
-		_, canonical := fleet.execute(route.role, entry, cmd)
+		_, canonical := fleet.execute(route.role, entry, cmd, fleet.hasPath(route, route.role))
 		if !bytes.Equal(line, canonical) {
 			return nil, false
 		}
@@ -178,9 +184,13 @@ func restore(body object) (*state, []byte, bool) {
 	if !fields(body, "format", "data", "sha256") || text(body["format"]) != format {
 		return nil, nil, false
 	}
-	compressed, err := base64.StdEncoding.DecodeString(text(body["data"]))
+	encoded := text(body["data"])
+	compressed, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || base64.StdEncoding.EncodeToString(compressed) != encoded {
+		return nil, nil, false
+	}
 	digest := sha256.Sum256(compressed)
-	if err != nil || hex.EncodeToString(digest[:]) != text(body["sha256"]) {
+	if hex.EncodeToString(digest[:]) != text(body["sha256"]) {
 		return nil, nil, false
 	}
 	reader, err := gzip.NewReader(bytes.NewReader(compressed))

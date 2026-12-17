@@ -115,10 +115,11 @@ func (api *service) handle(request *http.Request, data []byte) response {
 	if route.role != caller && !(route.role == "reader" && reader) {
 		return failure(403, "forbidden")
 	}
-	if !fleet.hasPath(route, caller) {
-		return notFound
-	}
+	pathExists := fleet.hasPath(route, caller)
 	if request.Method == "GET" {
+		if !pathExists {
+			return notFound
+		}
 		if len(data) > 0 {
 			return invalid
 		}
@@ -139,14 +140,14 @@ func (api *service) handle(request *http.Request, data []byte) response {
 	}
 	key := request.Header.Get("Idempotency-Key")
 	body, ok := decode(data)
-	if !ok || !validKey(key) || len(request.Header.Values("Idempotency-Key")) != 1 {
-		return invalid
-	}
 	cmd, valid := validate(route.operation, route.id, body)
-	if !valid {
+	if !ok || !valid || !validKey(key) || len(request.Header.Values("Idempotency-Key")) != 1 {
+		if !pathExists {
+			return notFound
+		}
 		return invalid
 	}
-	result, line := fleet.execute(caller, event{Path: path, Key: key, Body: body}, cmd)
+	result, line := fleet.execute(caller, event{Path: path, Key: key, Body: body}, cmd, pathExists)
 	api.store.append(line)
 	return result
 }
