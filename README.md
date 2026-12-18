@@ -1,6 +1,6 @@
-**Collete - Dark Factory Hackathon - Exposure track**
+**Colette - Dark Factory Hackathon - Exposure track**
 
-Hello, I entered the hackathon as a solo developer and the project I worked on is called Collete. I built Colette in BAND to coordinate three AI agents. They built **Exposure**, a service that helps IT teams decide what to patch first.
+Hello, I entered the hackathon as a solo developer and the project I worked on is called Colette. I built Colette in BAND to coordinate three AI agents. They built **Exposure**, a service that helps IT teams decide what to patch first.
 
 Imagine you have ten security updates waiting but only time to install one today. Which one should you pick? Exposure compares the risks and recommends where to start. The issue stays open on the dashboard until a new scan confirms the fix.
 
