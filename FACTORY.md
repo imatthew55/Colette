@@ -3,9 +3,9 @@
 I split up different responsiblities across three agents so each had a job to do. This way they can discuss with eachother and use eachother for specific tasks.
 
 # The 3 agents:
-Link to AthenaX (mandates/athenax.md) Athena plans the work, assigns tasks and reviews the results.
-Link to ForgeX (mandates/forgex.md) ForgeX writes the software, tests it and fixes problems.
-Link to IrisX (mandates/irisx.md) IrisX tests each version independently and shows how to reproduce any failures.
+Link to AthenaX [mandates/athenax.md](mandates/athenax.md) Athena plans the work, assigns tasks and reviews the results.
+Link to ForgeX [mandates/forgex.md](mandates/forgex.md) ForgeX writes the software, tests it and fixes problems.
+Link to IrisX [mandates/irisx.md](mandates/irisx.md) IrisX tests each version independently and shows how to reproduce any failures.
 
 ## My setup
 
