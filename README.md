@@ -1,25 +1,22 @@
-# Colette
+**Collete - Dark Factory Hackathon - Exposure track**
 
-**Team Collete - Dark Factory Hackathon - Exposure track**
-
-I entered the hackathon solo as Team Collete. I built Colette in BAND to coordinate three AI agents. They built **Exposure**, a service that helps IT teams decide what to patch first.
+Hello, I entered the hackathon as a solo developer and the project I worked on is called Collete. I built Colette in BAND to coordinate three AI agents. They built **Exposure**, a service that helps IT teams decide what to patch first.
 
 Imagine you have ten security updates waiting but only time to install one today. Which one should you pick? Exposure compares the risks and recommends where to start. The issue stays open on the dashboard until a new scan confirms the fix.
 
 I used a separate Kaneo board to see what each agent was working on and which tasks were ready for review.
 
-## Try Exposure
+## Exposure
 
-To Start, take a look at [Stage 4 setup guide](stage-4/RUN.md). It explains how to run the service with Docker and open the dashboard.
+To get start it, take a look at [Stage 4 setup guide](stage-4/RUN.md). It explains how to run the service with Docker and open the dashboard.
 
 ## What the agents built
 
-| the Stage | What it added | Published tests passed |
-| --- | --- | ---: |
-| [1](stage-1/RUN.md) | Software tracking and daily patch plans | 8/8 |
-| [2](stage-2/RUN.md) | A dashboard and support for four package ecosystems | 20/20 |
-| [3](stage-3/RUN.md) | Checks for related packages and a view of past risks | 26/26 |
-| [4](stage-4/RUN.md) | Updated security alerts, late scans, accepted risks and failed upgrades | 32/32 |
+These are the stages, what it did and the tests scores.
+(stage-1/RUN.md), Software tracking and daily patch plans, 8/8 score
+(stage-2/RUN.md), A dashboard and support for four package ecosystems, 20/20 score
+(stage-3/RUN.md), Checks for related packages and a view of past risks, 26/26 score
+(stage-4/RUN.md), Updated security alerts, late scans, accepted risks and failed upgrades, 32/32 score
 
 Each stage includes the previous tests.
 
